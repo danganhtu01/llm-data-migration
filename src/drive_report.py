@@ -609,6 +609,39 @@ def render_summary_json(drives: dict, generated: str) -> dict:
 
 
 # ---------------------------------------------------------------------------
+# Plain-text tree (a readable companion to the HTML; easy to paste/diff)
+# ---------------------------------------------------------------------------
+def render_text_tree(drive: Drive, levels: int, topk: int, max_lines: int = 1500) -> str:
+    out = [f"{drive.name}\\  ({drive.tree['c']:,} files, {hsize(drive.tree['b'])})"]
+    state = {"n": 0}
+
+    def walk(node, prefix, depth):
+        items = sorted(node["ch"].items(), key=lambda kv: kv[1]["b"], reverse=True)
+        shown = items[:topk]
+        rest = items[topk:]
+        total = len(shown) + (1 if rest else 0)
+        for i, (name, ch) in enumerate(shown):
+            if state["n"] >= max_lines:
+                out.append(prefix + "└─ [truncated]")
+                return
+            last = (i == total - 1)
+            conn = "└─ " if last else "├─ "
+            pct = 100.0 * ch["b"] / drive.bytes if drive.bytes else 0
+            out.append(f"{prefix}{conn}{name}  ({ch['c']:,} files, {hsize(ch['b'])}, {pct:.1f}%)")
+            state["n"] += 1
+            if depth > 1 and ch["ch"]:
+                walk(ch, prefix + ("   " if last else "│  "), depth - 1)
+        if rest:
+            rc = sum(c["c"] for _, c in rest)
+            rb = sum(c["b"] for _, c in rest)
+            out.append(f"{prefix}└─ (+{len(rest):,} more folders, {rc:,} files, {hsize(rb)})")
+            state["n"] += 1
+
+    walk(drive.tree, "", levels)
+    return "\n".join(out)
+
+
+# ---------------------------------------------------------------------------
 def main(argv=None):
     ap = argparse.ArgumentParser(description="Per-drive file-system tree + stats HTML report "
                                              "from a claude-indexing catalog.csv")
@@ -653,11 +686,25 @@ def main(argv=None):
     with open(json_path, "w", encoding="utf-8") as fh:
         json.dump(summary, fh, ensure_ascii=False, indent=2)
 
+    # plain-text tree companion (readable / pasteable / diff-able)
+    txt_depth = min(args.tree_depth, 3)
+    txt_top = min(args.top_children, 15)
+    txt_parts = [f"DRIVE FILE-SYSTEM TREES  (generated {generated})",
+                 f"folders to depth {txt_depth}, top {txt_top} sub-folders per folder by size; "
+                 f"{sum(d.n for d in drives.values()):,} files / {hsize(sum(d.bytes for d in drives.values()))} total", ""]
+    for d in sorted(drives.values(), key=lambda x: x.bytes, reverse=True):
+        txt_parts.append(render_text_tree(d, txt_depth, txt_top))
+        txt_parts.append("")
+    txt_path = os.path.join(args.out, "drive-tree.txt")
+    with open(txt_path, "w", encoding="utf-8") as fh:
+        fh.write("\n".join(txt_parts))
+
     tf = sum(d.n for d in drives.values()); tb = sum(d.bytes for d in drives.values())
     extra = f"  ({dups:,} dup rows de-duplicated)" if dups else ""
     print(f"OK  {len(drives)} drives  {tf:,} unique files  {hsize(tb)}{extra}", file=sys.stderr)
     print(f"    HTML  -> {html_path}  ({os.path.getsize(html_path)/1024:.0f} KB)", file=sys.stderr)
     print(f"    JSON  -> {json_path}", file=sys.stderr)
+    print(f"    TREE  -> {txt_path}  (plain-text)", file=sys.stderr)
     for d in sorted(drives.values(), key=lambda x: x.bytes, reverse=True):
         st = d.stats()
         print(f"    {d.name}  {d.n:>9,} files  {hsize(d.bytes):>10}  "

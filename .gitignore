@@ -1,6 +1,7 @@
 # Generated report artifacts — regenerate any time from a claude-indexing catalog
 /report/*.html
 /report/*.json
+/report/*.txt
 !/report/.gitkeep
 
 # Editor / harness local config (machine-specific)

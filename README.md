@@ -30,7 +30,8 @@ A single self-contained `drive-report.html` (no external assets, opens offline) 
   - a **collapsible file-system tree** (folders to a configurable depth, each
     annotated with files · size · % of drive), with expand/collapse-all and a
     live folder filter.
-- A machine-readable `summary.json` alongside it.
+- A machine-readable `summary.json` and a plain-text **`drive-tree.txt`** (a
+  readable, pasteable/diff-able ASCII tree per drive) alongside it.
 
 The category/extension taxonomy is kept identical to `claude-indexing`'s
 `extract.py`, so these numbers reconcile with that tool's own `analysis.md`.
@@ -89,6 +90,9 @@ disks ──(claude-indexing: index-all-drives.ps1)──> C:\index_out\catalog.
 src/drive_report.py   the whole tool (stdlib-only, streaming, self-contained HTML)
 run.ps1               Windows convenience wrapper (path-independent)
 report/               generated output (git-ignored; regenerate any time)
+  drive-report.html     interactive report (per-drive trees + stats)
+  summary.json          machine-readable per-drive summary
+  drive-tree.txt        plain-text ASCII tree per drive
 ```
 
 ## License
