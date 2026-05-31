@@ -11,6 +11,10 @@ It does **not** re-scan your disks. It reads the flat `catalog.csv` that
 `claude-indexing` already produced (one row per file) in a single streaming pass,
 so a full multi-terabyte estate reports in a few seconds.
 
+A bundled local **search server** adds a **Search** tab: full-text search over the
+`claude-indexing` index, with every folder that contains the terms drawn as a
+navigable tree (see [Search](#search)).
+
 ## What the report contains
 
 A single self-contained `drive-report.html` (no external assets, opens offline) with:
@@ -33,12 +37,21 @@ A single self-contained `drive-report.html` (no external assets, opens offline) 
 - A machine-readable `summary.json` and a plain-text **`drive-tree.txt`** (a
   readable, pasteable/diff-able ASCII tree per drive) alongside it.
 
+The report is **tabbed**: **🗺 Drive Map** (everything above — fully self-contained,
+works offline by just opening the file) and **🔎 Search** (interactive; needs the
+local search server — see [Search](#search)).
+
 The category/extension taxonomy is kept identical to `claude-indexing`'s
 `extract.py`, so these numbers reconcile with that tool's own `analysis.md`.
 
 ## Requirements
 
 Python **3.9+** — standard library only. No `pip install`, no pandas/numpy.
+
+**Machine-independent:** nothing is hardcoded to one machine. The index location
+resolves from `$CDM_INDEX_DIR`, else `%SystemDrive%\index_out` (Windows), else
+`~/index_out`; override per run with `--catalog` / `--index`. The `.ps1` wrappers
+resolve the repo from their own location.
 
 ## Quick start
 
@@ -57,11 +70,45 @@ python src/drive_report.py --catalog /path/to/catalog.csv --out report
 
 Open `report/drive-report.html` in any browser.
 
+## Search
+
+The **Search** tab runs live full-text search over the **names, paths and
+extracted/OCR'd content** of every indexed file, using the `claude-indexing`
+**SQLite FTS5** index (`index.sqlite`). Because that database is multi-GB, search
+needs a tiny bundled local server (stdlib only) — the static HTML can't query it
+alone:
+
+```powershell
+.\serve.ps1                      # serves the report + search API; prints a URL
+# or: python src\search_server.py --index <dir> --port 8787
+```
+
+Open the printed `http://127.0.0.1:8787/`, click **Search**, type a query, and the
+matches are drawn as a **folder tree of every folder that contains the terms**.
+Expand a folder and click **files** to list its matching files (with content
+snippets and a copy-path button for Explorer). The **Drive Map** tab keeps working
+offline without the server.
+
+**Query syntax** (also documented in the tab):
+
+| Type | Finds |
+|---|---|
+| `wind tunnel` | both words — AND (also `wind & tunnel`, `wind + tunnel`, `wind AND tunnel`) |
+| `aerodium \| ifly` | either — OR (also `aerodium OR ifly`) |
+| `tunnel -steam` | `tunnel` but not `steam` (also `tunnel NOT steam`) |
+| `"vertical wind tunnel"` | the exact phrase |
+| `aerodi*` | prefix / starts-with |
+| `*` or empty | everything (busiest folders; full tree on the Drive Map tab) |
+
+Searches are always **case-insensitive** and **accent-insensitive**
+(`ngan hang` matches `ngân hàng`); **word stems** are matched via the index, so
+`launder` also finds `laundering` / `laundered`.
+
 ## Options
 
 | Flag | Default | Meaning |
 |---|---|---|
-| `--catalog` | `%SystemDrive%\index_out\catalog.csv` | the `claude-indexing` catalog to read |
+| `--catalog` | `$CDM_INDEX_DIR` / `%SystemDrive%\index_out\catalog.csv` | the `claude-indexing` catalog to read |
 | `--out` | `<repo>/report` | output directory for the HTML + JSON |
 | `--tree-depth` | `4` | folder levels shown below each drive root |
 | `--top-children` | `20` | max sub-folders per folder (by size); the rest roll up |
@@ -78,21 +125,25 @@ Open `report/drive-report.html` in any browser.
 ## How it fits the workflow
 
 ```
-disks ──(claude-indexing: index-all-drives.ps1)──> C:\index_out\catalog.csv
-                                                          │
-                                  (claude-data-migration) ▼
-                                              report\drive-report.html  +  summary.json
+disks ──(claude-indexing: index-all-drives.ps1)──> %SystemDrive%\index_out\
+                                                       ├─ catalog.csv ─┐
+                                                       └─ index.sqlite │
+                                  (claude-data-migration)              ▼
+   drive_report.py  ─→  report\{drive-report.html, summary.json, drive-tree.txt}   (Drive Map tab)
+   search_server.py ─→  serves the report + /api/search over index.sqlite          (Search tab)
 ```
 
 ## Repo layout
 
 ```
-src/drive_report.py   the whole tool (stdlib-only, streaming, self-contained HTML)
-run.ps1               Windows convenience wrapper (path-independent)
-report/               generated output (git-ignored; regenerate any time)
-  drive-report.html     interactive report (per-drive trees + stats)
-  summary.json          machine-readable per-drive summary
-  drive-tree.txt        plain-text ASCII tree per drive
+src/drive_report.py    report generator (stdlib-only, streaming, self-contained HTML w/ tabs)
+src/search_server.py   local search backend: serves the report + FTS5 /api/search,/api/files
+run.ps1                generate the report (path-independent wrapper)
+serve.ps1              start the search server (path-independent wrapper)
+report/                generated output (git-ignored; regenerate any time)
+  drive-report.html      interactive report — Drive Map + Search tabs
+  summary.json           machine-readable per-drive summary
+  drive-tree.txt         plain-text ASCII tree per drive
 ```
 
 ## License

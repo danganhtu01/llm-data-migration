@@ -40,6 +40,18 @@ import sys
 from array import array
 from collections import Counter, defaultdict
 
+
+def default_index_dir() -> str:
+    """Machine-independent claude-indexing output dir (holds catalog.csv / index.sqlite).
+    Order: $CDM_INDEX_DIR -> %SystemDrive%\\index_out (Windows) -> ~/index_out."""
+    env = os.environ.get("CDM_INDEX_DIR")
+    if env:
+        return env
+    sysdrive = os.environ.get("SystemDrive")
+    if sysdrive:
+        return os.path.join(sysdrive + os.sep, "index_out")
+    return os.path.join(os.path.expanduser("~"), "index_out")
+
 # ---------------------------------------------------------------------------
 # Content taxonomy - kept byte-for-byte identical to
 # claude-indexing/src/claude_index/extract.py so the category/extension numbers
@@ -412,6 +424,126 @@ def largest_table(drive: Drive) -> str:
             + "".join(rows) + "</tbody></table>")
 
 
+PAGE_JS = r'''
+/* ---- tab switching ---- */
+document.querySelectorAll('.tab').forEach(function(btn){
+  btn.addEventListener('click', function(){
+    document.querySelectorAll('.tab').forEach(function(b){ b.classList.remove('active'); });
+    btn.classList.add('active');
+    var pane = btn.getAttribute('data-pane');
+    document.querySelectorAll('.pane').forEach(function(p){ p.hidden = (p.id !== pane); });
+    var nav = document.getElementById('map-nav'); if(nav){ nav.style.display = (pane === 'pane-map') ? '' : 'none'; }
+    if(pane === 'pane-search'){ var qi = document.getElementById('q'); if(qi){ qi.focus(); } }
+  });
+});
+
+/* ---- search tab (queries the local search_server FTS5 API) ---- */
+(function(){
+  var FILE = (location.protocol === 'file:');
+  function hsize(b){ b = Number(b)||0; var u=['B','KB','MB','GB','TB','PB'], i=0;
+    while(b>=1024 && i<u.length-1){ b/=1024; i++; } return b.toFixed(1)+' '+u[i]; }
+  function esc(s){ return String(s==null?'':s).replace(/[&<>"]/g, function(c){
+    return ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'})[c]; }); }
+  function hi(sn){ return esc(sn).split('«').join('<mark>').split('»').join('</mark>'); }
+  window.cdmCopy = function(btn, text){
+    try{ if(navigator.clipboard){ navigator.clipboard.writeText(text); } }catch(e){}
+    var old = btn.getAttribute('data-l') || btn.textContent;
+    btn.setAttribute('data-l', old); btn.textContent = 'copied'; btn.classList.add('ok');
+    setTimeout(function(){ btn.textContent = old; btn.classList.remove('ok'); }, 1000);
+  };
+  var statusEl, resultsEl, lastQ = '';
+
+  function makeNode(node){
+    var li = document.createElement('li');
+    var hasKids = node.ch && node.ch.length;
+    var label = '<span class="fn">'+esc(node.n)+'</span> <span class="meta">'+Number(node.c).toLocaleString()+' matches · '+hsize(node.b)+'</span>';
+    if(node.d){
+      label += ' <button class="cp" onclick="event.stopPropagation();cdmCopy(this,this.dataset.p)" data-p="'+esc(node.d)+'">copy</button>'
+            +  ' <button class="cp filesbtn" data-d="'+esc(node.d)+'">files</button>';
+    }
+    if(!hasKids && !node.d){ li.className = 'leaf'; li.innerHTML = label; return li; }
+    var det = document.createElement('details');
+    var sm = document.createElement('summary'); sm.innerHTML = label; det.appendChild(sm);
+    var ul = document.createElement('ul');
+    (node.ch||[]).forEach(function(ch){ ul.appendChild(makeNode(ch)); });
+    det.appendChild(ul);
+    if(node.d){ var box = document.createElement('div'); box.className = 'sfiles'; box.hidden = true; box.setAttribute('data-loaded',''); det.appendChild(box); }
+    li.appendChild(det);
+    return li;
+  }
+
+  function loadFiles(btn){
+    var dir = btn.getAttribute('data-d');
+    var det = btn.closest('details');
+    var box = det ? det.querySelector(':scope > .sfiles') : null;
+    if(!box){ return; }
+    if(box.getAttribute('data-loaded') === '1'){ box.hidden = !box.hidden; return; }
+    box.hidden = false; box.setAttribute('data-loaded','1'); box.textContent = 'loading…';
+    fetch('/api/files?q='+encodeURIComponent(lastQ)+'&dir='+encodeURIComponent(dir))
+      .then(function(r){ return r.json(); })
+      .then(function(d){
+        if(!d.ok){ box.textContent = d.error || 'error'; return; }
+        box.innerHTML = '';
+        var hdr = document.createElement('div'); hdr.className = 'muted small';
+        hdr.textContent = Number(d.total).toLocaleString()+' matching file'+(d.total===1?'':'s')+(d.files.length<d.total?' (showing '+d.files.length+')':'');
+        box.appendChild(hdr);
+        d.files.forEach(function(f){
+          var el = document.createElement('div'); el.className = 'sfile';
+          el.innerHTML = '<span class="fn">'+esc(f.name)+'</span> <span class="meta">'+hsize(f.size)+'</span>'
+            + ' <button class="cp" onclick="cdmCopy(this,this.dataset.p)" data-p="'+esc(f.path)+'">copy path</button>'
+            + (f.snippet ? '<div class="snip">'+hi(f.snippet)+'</div>' : '')
+            + '<div class="spath">'+esc(f.path)+'</div>';
+          box.appendChild(el);
+        });
+      })
+      .catch(function(e){ box.textContent = 'error: '+e; });
+  }
+
+  function render(data){
+    resultsEl.innerHTML = '';
+    var head = document.createElement('div'); head.className = 'muted small'; head.style.margin = '8px 0 12px';
+    head.innerHTML = '<b>'+Number(data.total).toLocaleString()+'</b> matching file'+(data.total===1?'':'s')+' in <b>'+Number(data.folders).toLocaleString()+'</b> folder'+(data.folders===1?'':'s')
+      + (data.truncated ? ' · showing top '+Number(data.folders).toLocaleString() : '')
+      + (data.note ? ' · '+esc(data.note) : '')
+      + ' · query: <span class="ex">'+esc(data.fts)+'</span>';
+    resultsEl.appendChild(head);
+    if(!data.tree || !data.tree.length){ var none = document.createElement('div'); none.className = 'snotice'; none.textContent = 'No matches.'; resultsEl.appendChild(none); return; }
+    var ul = document.createElement('ul');
+    data.tree.forEach(function(n){ var li = makeNode(n); var dt = li.querySelector(':scope>details'); if(dt){ dt.open = true; } ul.appendChild(li); });
+    resultsEl.appendChild(ul);
+    resultsEl.querySelectorAll('.filesbtn').forEach(function(b){
+      b.addEventListener('click', function(ev){ ev.preventDefault(); ev.stopPropagation(); loadFiles(b); });
+    });
+  }
+
+  function run(){
+    var q = document.getElementById('q').value; lastQ = q;
+    statusEl.textContent = 'searching…'; resultsEl.innerHTML = '';
+    fetch('/api/search?q='+encodeURIComponent(q))
+      .then(function(r){ return r.json(); })
+      .then(function(d){ statusEl.textContent = ''; if(!d.ok){ resultsEl.innerHTML = '<div class="snotice">'+esc(d.error||'error')+'</div>'; return; } render(d); })
+      .catch(function(e){ statusEl.textContent = ''; resultsEl.innerHTML = '<div class="snotice">Request failed: '+esc(e)+' — is the search server running?</div>'; });
+  }
+
+  function init(){
+    statusEl = document.getElementById('search-status'); resultsEl = document.getElementById('search-results');
+    var go = document.getElementById('go'), qi = document.getElementById('q');
+    if(!resultsEl){ return; }
+    if(FILE){
+      resultsEl.innerHTML = '<div class="snotice">The <b>Search</b> tab needs the local search server (it queries the index live).<br>'
+        + 'Start it, then open the URL it prints:<br><br>&nbsp;&nbsp;<code>python src\\search_server.py</code>&nbsp; (or <code>.\\serve.ps1</code>)<br><br>'
+        + 'The <b>Drive Map</b> tab works offline without it.</div>';
+      if(go){ go.disabled = true; } if(qi){ qi.disabled = true; }
+      return;
+    }
+    if(go){ go.addEventListener('click', run); }
+    if(qi){ qi.addEventListener('keydown', function(e){ if(e.key === 'Enter'){ run(); } }); }
+  }
+  if(document.readyState === 'loading'){ document.addEventListener('DOMContentLoaded', init); } else { init(); }
+})();
+'''
+
+
 def render_html(drives: dict, args, generated: str, bad_rows: int, dup_rows: int) -> str:
     order = sorted(drives.values(), key=lambda d: d.bytes, reverse=True)
     g_files = sum(d.n for d in order)
@@ -533,13 +665,46 @@ summary:hover{{background:var(--panel2)}}
 .more{{color:var(--muted);font-size:12px;padding:2px 4px 2px 18px;font-style:italic}}
 .hide{{display:none !important}}
 footer{{padding:18px 28px 40px;color:var(--muted);font-size:12px;border-top:1px solid var(--line)}}
+.tabbar{{display:flex;gap:6px;margin-top:12px}}
+.tab{{font-size:13px;font-weight:600;padding:8px 16px;border-radius:9px 9px 0 0;
+  border:1px solid var(--line);border-bottom:none;background:var(--panel);color:var(--muted)}}
+.tab.active{{background:var(--panel2);border-color:var(--accent);color:#fff}}
+.pane[hidden]{{display:none}}
+.searchbar{{display:flex;gap:8px;margin:14px 0}}
+.searchbar input{{flex:1;background:var(--panel2);border:1px solid var(--line);color:var(--txt);
+  border-radius:9px;padding:11px 13px;font-size:15px}}
+.searchbar input:focus{{outline:none;border-color:var(--accent)}}
+#go{{padding:11px 22px;font-size:14px;font-weight:600;background:var(--accent);
+  border-color:var(--accent);color:#fff;border-radius:9px}}
+#search-results ul{{list-style:none;margin:0;padding-left:16px}}
+#search-results>ul{{padding-left:0}}
+#search-results li{{margin:1px 0;border-left:1px solid var(--line);padding-left:10px}}
+#search-results>ul>li{{border-left:none;padding-left:0}}
+.sfiles{{margin:4px 0 10px 18px;padding:6px 0 6px 12px;border-left:2px solid var(--accent)}}
+.sfile{{padding:5px 0;border-bottom:1px solid var(--line)}}
+.snip{{color:var(--muted);font-size:12px;margin:2px 0;word-break:break-word}}
+.snip mark{{background:transparent;color:var(--accent);font-weight:700}}
+.spath{{color:#7f8b99;font-size:11px;word-break:break-all}}
+.cp{{font-size:10px;padding:2px 8px;margin-left:6px;color:var(--muted)}}
+.cp.ok{{color:#2ecc71;border-color:#2ecc71}}
+.help-tbl{{margin-top:6px}} .help-tbl td{{padding:5px 10px;font-size:13px}}
+.help-tbl td:first-child{{white-space:nowrap;width:1%}}
+.ex{{font-family:ui-monospace,Consolas,monospace;background:#0c0f14;padding:1px 7px;
+  border-radius:4px;color:#cfe0ff;white-space:nowrap}}
+.snotice{{padding:16px 18px;border:1px dashed var(--line);border-radius:10px;color:var(--muted)}}
+.snotice code{{color:#cfe0ff}}
 </style></head>
 <body>
 <header>
   <h1>Drive Map &amp; Statistics</h1>
-  <div class="muted small">File-system tree + analytics across all indexed drives &middot; generated {esc(generated)}</div>
-  <div class="nav"><b>Jump to drive:</b> {nav}</div>
+  <div class="muted small">File-system tree, analytics &amp; full-text search across all indexed drives &middot; generated {esc(generated)}</div>
+  <div class="tabbar">
+    <button class="tab active" data-pane="pane-map">&#128506; Drive Map</button>
+    <button class="tab" data-pane="pane-search">&#128269; Search</button>
+  </div>
+  <div class="nav" id="map-nav"><b>Jump to drive:</b> {nav}</div>
 </header>
+<div id="pane-map" class="pane">
 <div class="wrap">
   <section>
     <h2>All drives</h2>
@@ -554,6 +719,36 @@ footer{{padding:18px 28px 40px;color:var(--muted);font-size:12px;border-top:1px 
 </div>
 <footer>claude-data-migration &middot; per-drive report built in one streaming pass over the
   claude-indexing catalog &middot; pure-stdlib Python, self-contained HTML.</footer>
+</div><!-- /pane-map -->
+<div id="pane-search" class="pane" hidden>
+<div class="wrap">
+  <h2>Search the index</h2>
+  <div class="muted small">Full-text search over file <b>names</b>, <b>paths</b> and extracted/OCR'd <b>content</b> of every indexed file (powered by the claude-indexing SQLite FTS5 index). Matches are drawn as a folder tree you can expand to navigate.</div>
+  <div class="searchbar">
+    <input id="q" type="text" autocomplete="off" spellcheck="false"
+      placeholder="search terms…   e.g.   wind tunnel   ·   aerodi*   ·   &quot;vertical wind tunnel&quot;   ·   invoice + 2024">
+    <button id="go">Search</button>
+  </div>
+  <div id="search-status" class="muted small"></div>
+  <div id="search-results"></div>
+  <details class="panel" open style="margin-top:18px">
+    <summary><b>How to search</b></summary>
+    <table class="help-tbl"><tbody>
+      <tr><td><span class="ex">wind tunnel</span></td><td>both words required (AND) — same as <span class="ex">wind &amp; tunnel</span>, <span class="ex">wind + tunnel</span>, <span class="ex">wind AND tunnel</span></td></tr>
+      <tr><td><span class="ex">aerodium | ifly</span></td><td>either word (OR) — same as <span class="ex">aerodium OR ifly</span></td></tr>
+      <tr><td><span class="ex">tunnel -steam</span></td><td>has <b>tunnel</b> but <b>not</b> steam — same as <span class="ex">tunnel NOT steam</span></td></tr>
+      <tr><td><span class="ex">"vertical wind tunnel"</span></td><td>the <b>exact phrase</b> (use quotation marks)</td></tr>
+      <tr><td><span class="ex">aerodi*</span></td><td><b>prefix / starts-with</b> — matches aerodi<i>um</i>, aerodi<i>ve</i>, …</td></tr>
+      <tr><td><span class="ex">*</span> &nbsp;or empty</td><td><b>everything</b> — the busiest folders (the full tree lives on the <b>Drive Map</b> tab)</td></tr>
+    </tbody></table>
+    <p class="muted small" style="margin:8px 10px 2px">
+      Searches are always <b>case-insensitive</b> and <b>accent-insensitive</b> — <span class="ex">ngan hang</span> matches <span class="ex">ngân hàng</span>.
+      <b>Word stems</b> are matched via the index, so a base word like <span class="ex">launder</span> also finds <i>laundering</i> / <i>laundered</i>.
+      Operators combine, e.g. <span class="ex">"wind tunnel" + ifly -valorant</span>. Expand a folder and click <b>files</b> to list its matching files; <b>copy</b> grabs a path for Explorer.
+    </p>
+  </details>
+</div>
+</div>
 <script>
 function setAll(id, open){{
   document.querySelectorAll('#'+id+' details').forEach(function(d){{d.open=open;}});
@@ -584,6 +779,7 @@ function filterTree(input, id){{
   }});
 }}
 </script>
+<script>{PAGE_JS}</script>
 </body></html>"""
 
 
@@ -645,8 +841,8 @@ def render_text_tree(drive: Drive, levels: int, topk: int, max_lines: int = 1500
 def main(argv=None):
     ap = argparse.ArgumentParser(description="Per-drive file-system tree + stats HTML report "
                                              "from a claude-indexing catalog.csv")
-    ap.add_argument("--catalog", default=r"C:\index_out\catalog.csv",
-                    help=r"path to catalog.csv (default: C:\index_out\catalog.csv)")
+    ap.add_argument("--catalog", default=os.path.join(default_index_dir(), "catalog.csv"),
+                    help="path to catalog.csv (default: $CDM_INDEX_DIR or %SystemDrive%\\index_out\\catalog.csv)")
     ap.add_argument("--out", default=os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "report"),
                     help="output directory (default: <repo>/report)")
     ap.add_argument("--tree-depth", type=int, default=4, help="folder levels below each drive root (default 4)")
