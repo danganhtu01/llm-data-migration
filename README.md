@@ -104,6 +104,29 @@ Searches are always **case-insensitive** and **accent-insensitive**
 (`ngan hang` matches `ngân hàng`); **word stems** are matched via the index, so
 `launder` also finds `laundering` / `laundered`.
 
+## Consolidate
+
+`consolidate.py` reads the catalog and suggests how to **consolidate folders that
+are scattered across drives** onto a single home, judging each topic by its
+last-modified recency:
+
+```powershell
+python src\consolidate.py --main X --archive S
+#   --active-months 12   --stale-months 36   --min-mb 200   --asof YYYY-MM-DD
+```
+
+It writes `report\consolidation-plan.md`:
+
+- **reinstallable games/launchers** are listed separately — keep the copy you play
+  on the main drive, delete old copies elsewhere;
+- **topics that live on >1 drive** get one suggested home — **active → main drive**,
+  **stale → archive drive** — with redundant/`[backup]` copies flagged for deletion;
+- big **stale** folders to archive, and big **active** folders to pull onto the main drive.
+
+Recency uses **last-modified** (the index has no access time), and recommendations
+are judged by the *largest* copy of each topic. **Suggestions only — it never moves
+or deletes anything.**
+
 ## Options
 
 | Flag | Default | Meaning |
@@ -138,12 +161,14 @@ disks ──(claude-indexing: index-all-drives.ps1)──> %SystemDrive%\index_o
 ```
 src/drive_report.py    report generator (stdlib-only, streaming, self-contained HTML w/ tabs)
 src/search_server.py   local search backend: serves the report + FTS5 /api/search,/api/files
+src/consolidate.py     consolidation planner: suggests cross-drive topic moves (archive vs main)
 run.ps1                generate the report (path-independent wrapper)
 serve.ps1              start the search server (path-independent wrapper)
 report/                generated output (git-ignored; regenerate any time)
   drive-report.html      interactive report — Drive Map + Search tabs
   summary.json           machine-readable per-drive summary
   drive-tree.txt         plain-text ASCII tree per drive
+  consolidation-plan.md  suggested folder moves across drives
 ```
 
 ## License

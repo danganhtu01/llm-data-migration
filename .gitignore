@@ -2,6 +2,7 @@
 /report/*.html
 /report/*.json
 /report/*.txt
+/report/*.md
 !/report/.gitkeep
 
 # Editor / harness local config (machine-specific)
