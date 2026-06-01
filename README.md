@@ -127,6 +127,17 @@ Recency uses **last-modified** (the index has no access time), and recommendatio
 are judged by the *largest* copy of each topic. **Suggestions only — it never moves
 or deletes anything.**
 
+`game_cleanup.py` goes deeper on games — it separates **re-downloadable** install
+data (Steam `steamapps\common`, Riot, Star Citizen, Epic, …) from things that do
+**not** re-download: local **saves/progress** (`My Games`, `Saved Games`, `*.sav`)
+and gameplay **recordings** (Overwolf / Outplayed clips). Writes
+`report\safe-to-delete-games.txt` (redundant copies + current installs) and
+`report\game-progress-REVIEW.txt` (back these up first):
+
+```powershell
+python src\game_cleanup.py --main X
+```
+
 ## Options
 
 | Flag | Default | Meaning |
@@ -162,6 +173,7 @@ disks ──(claude-indexing: index-all-drives.ps1)──> %SystemDrive%\index_o
 src/drive_report.py    report generator (stdlib-only, streaming, self-contained HTML w/ tabs)
 src/search_server.py   local search backend: serves the report + FTS5 /api/search,/api/files
 src/consolidate.py     consolidation planner: suggests cross-drive topic moves (archive vs main)
+src/game_cleanup.py    games: separate re-downloadable installs from local saves/recordings
 run.ps1                generate the report (path-independent wrapper)
 serve.ps1              start the search server (path-independent wrapper)
 report/                generated output (git-ignored; regenerate any time)
