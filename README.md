@@ -138,6 +138,22 @@ and gameplay **recordings** (Overwolf / Outplayed clips). Writes
 python src\game_cleanup.py --main X
 ```
 
+## Reconcile the index after you delete/move things
+
+`claude-indexing --resume` only *adds/updates* files — it never removes ones you
+deleted. After acting on a plan, **`prune_index.py`** reconciles the index to the
+live disk: it drops entries whose folders no longer exist and rewrites
+`index.sqlite` + `catalog.csv` + `manifest.jsonl`, so the report reflects reality.
+
+```powershell
+python src\prune_index.py --dry-run     # preview what would be pruned
+python src\prune_index.py               # apply (per-folder check; fast)
+python src\prune_index.py --check-files # exact per-file check (slower)
+```
+
+Then re-run `claude-index analyze` / `index … --resume` to fold in new files and
+re-generate this project's reports.
+
 ## Options
 
 | Flag | Default | Meaning |
@@ -174,6 +190,7 @@ src/drive_report.py    report generator (stdlib-only, streaming, self-contained 
 src/search_server.py   local search backend: serves the report + FTS5 /api/search,/api/files
 src/consolidate.py     consolidation planner: suggests cross-drive topic moves (archive vs main)
 src/game_cleanup.py    games: separate re-downloadable installs from local saves/recordings
+src/prune_index.py     reconcile the index to disk after deletes/moves (prune vanished entries)
 run.ps1                generate the report (path-independent wrapper)
 serve.ps1              start the search server (path-independent wrapper)
 report/                generated output (git-ignored; regenerate any time)
