@@ -191,6 +191,7 @@ src/search_server.py   local search backend: serves the report + FTS5 /api/searc
 src/consolidate.py     consolidation planner: suggests cross-drive topic moves (archive vs main)
 src/game_cleanup.py    games: separate re-downloadable installs from local saves/recordings
 src/prune_index.py     reconcile the index to disk after deletes/moves (prune vanished entries)
+src/onedrive_dedup.py  find local files duplicated/superseded by OneDrive (consolidate to X)
 run.ps1                generate the report (path-independent wrapper)
 serve.ps1              start the search server (path-independent wrapper)
 report/                generated output (git-ignored; regenerate any time)
