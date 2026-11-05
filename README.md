@@ -1,4 +1,4 @@
-# claude-data-migration
+# llm-data-migration
 
 Turns a [`claude-indexing`](https://github.com/danganhtu01/claude-indexing) catalog
 into a **per-drive file-system map and statistics report** — the inventory step
@@ -178,7 +178,7 @@ re-generate this project's reports.
 disks ──(claude-indexing: index-all-drives.ps1)──> %SystemDrive%\index_out\
                                                        ├─ catalog.csv ─┐
                                                        └─ index.sqlite │
-                                  (claude-data-migration)              ▼
+                                  (llm-data-migration)              ▼
    drive_report.py  ─→  report\{drive-report.html, summary.json, drive-tree.txt}   (Drive Map tab)
    search_server.py ─→  serves the report + /api/search over index.sqlite          (Search tab)
 ```
