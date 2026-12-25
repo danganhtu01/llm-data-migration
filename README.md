@@ -1,5 +1,7 @@
 # llm-data-migration
 
+> **Stopped: no work on the code since 1 June 2026.** It is kept for its history and has no successor.
+
 Turns a [`claude-indexing`](https://github.com/danganhtu01/claude-indexing) catalog
 into a **per-drive file-system map and statistics report** — the inventory step
 before any drive consolidation / data migration. It answers, for every drive:
